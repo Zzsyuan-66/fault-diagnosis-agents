@@ -1,4 +1,9 @@
-"""Generate work orders and reports."""
+"""
+Report Agent：工单与报告归档。
+
+职责：把 Planner 的维修计划转成 work_orders 记录；
+      汇总本轮诊断生成风险报告、监控日报（写入 reports 表）。
+"""
 
 from typing import Dict, List
 from datetime import datetime
@@ -14,10 +19,12 @@ class ReportAgent:
         logger.info(f"{self.name} initialized")
 
     def generate_work_order(self, maintenance_plan: Dict) -> Dict:
-        """Generate work order from maintenance plan."""
+        """由维修计划生成一条工单。"""
+        # ① 工单号 = 设备 + 时间戳 + 短 UUID，保证唯一
         device_id = maintenance_plan.get("device_id")
         order_number = self._generate_order_number(device_id)
-        
+
+        # ② 字段与 DB work_orders 表对齐，供 API 直接持久化
         work_order = {
             "order_number": order_number,
             "device_id": device_id,
@@ -29,17 +36,18 @@ class ReportAgent:
             "description": self._generate_work_order_description(maintenance_plan),
             "assigned_to": self._assign_technician(maintenance_plan.get("priority")),
         }
-        
+
         logger.info(f"{self.name} generated work order: {order_number}")
-        
+
         return work_order
-    
+
     def _generate_order_number(self, device_id: str) -> str:
         timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
         unique_id = str(uuid.uuid4())[:8].upper()
         return f"WO-{device_id}-{timestamp}-{unique_id}"
-    
+
     def _generate_work_order_description(self, maintenance_plan: Dict) -> str:
+        # ③ 描述 = 计划摘要 + 完整 strategy + 成本工期
         description_lines = [
             f"设备ID: {maintenance_plan.get('device_id')}",
             f"告警级别: {maintenance_plan.get('alert_level')}",
@@ -53,10 +61,11 @@ class ReportAgent:
             f"预计成本: {maintenance_plan.get('estimated_cost')}",
             f"预计时长: {maintenance_plan.get('estimated_time')}",
         ]
-        
+
         return "\n".join(description_lines)
-    
+
     def _assign_technician(self, priority: str) -> str:
+        # ④ 按优先级硬编码派工（演示用，非真实调度系统）
         if priority == "紧急":
             return "高级技师-张工"
         elif priority == "高":
@@ -65,25 +74,26 @@ class ReportAgent:
             return "技师-王工"
         else:
             return "维护员-刘师傅"
-    
+
     def generate_risk_report(self, diagnosis_results: List[Dict]) -> Dict:
-        """Generate risk assessment report."""
+        """生成本轮风险评估报告（一次诊断一批设备）。"""
+        # ⑤ 按 alert_level 分桶：严重 / 警告（与 Monitor 中文枚举一致）
         high_risk_devices = [
             d for d in diagnosis_results
             if d.get("alert_level") == "严重"
         ]
-        
+
         medium_risk_devices = [
             d for d in diagnosis_results
             if d.get("alert_level") == "警告"
         ]
-        
+
         report_content = self._generate_risk_report_content(
             diagnosis_results,
             high_risk_devices,
             medium_risk_devices
         )
-        
+
         risk_report = {
             "report_type": "风险报告",
             "timestamp": datetime.utcnow(),
@@ -92,17 +102,18 @@ class ReportAgent:
             "summary": f"共检测{len(diagnosis_results)}台设备,发现{len(high_risk_devices)}台高危设备,{len(medium_risk_devices)}台中危设备",
             "created_by": "System",
         }
-        
+
         logger.info(f"{self.name} generated risk report")
-        
+
         return risk_report
-    
+
     def _generate_risk_report_content(
         self,
         all_devices: List[Dict],
         high_risk: List[Dict],
         medium_risk: List[Dict]
     ) -> str:
+        # ⑥ LLM 或固定章节模板（高危/中危/建议措施）
 
         llm = get_llm_client()
         if llm.is_available():
@@ -136,7 +147,7 @@ class ReportAgent:
             "",
             "二、高危设备详情",
         ]
-        
+
         if high_risk:
             for device in high_risk:
                 content_lines.extend([
@@ -149,9 +160,9 @@ class ReportAgent:
         else:
             content_lines.append("  无高危设备")
             content_lines.append("")
-        
+
         content_lines.append("三、中危设备详情")
-        
+
         if medium_risk:
             for device in medium_risk:
                 content_lines.extend([
@@ -164,7 +175,7 @@ class ReportAgent:
         else:
             content_lines.append("  无中危设备")
             content_lines.append("")
-        
+
         content_lines.extend([
             "四、建议措施",
             "  1. 对高危设备立即安排停机检修",
@@ -175,22 +186,23 @@ class ReportAgent:
             "",
             "=" * 60,
         ])
-        
+
         return "\n".join(content_lines)
-    
+
     def generate_daily_report(
         self,
         monitor_summary: Dict,
         diagnosis_count: int,
         work_order_count: int
     ) -> Dict:
-        """Generate daily summary report."""
+        """生成监控日报（汇总 Monitor 统计 + 本轮诊断/工单数）。"""
+        # ⑦ 输入来自 workflow 汇总的 monitor_summary 与计数
         report_content = self._generate_daily_report_content(
             monitor_summary,
             diagnosis_count,
             work_order_count
         )
-        
+
         daily_report = {
             "report_type": "日报",
             "timestamp": datetime.utcnow(),
@@ -199,11 +211,11 @@ class ReportAgent:
             "summary": f"监控{monitor_summary.get('total_devices', 0)}台设备,检测到{monitor_summary.get('total_anomalies', 0)}个异常,生成{work_order_count}个工单",
             "created_by": "System",
         }
-        
+
         logger.info(f"{self.name} generated daily report")
-        
+
         return daily_report
-    
+
     def _generate_daily_report_content(
         self,
         monitor_summary: Dict,
@@ -258,14 +270,15 @@ class ReportAgent:
             "",
             "=" * 60,
         ]
-        
+
         return "\n".join(content_lines)
-    
+
     def batch_generate_work_orders(self, maintenance_plans: List[Dict]) -> List[Dict]:
+        # ⑧ 「继续运行」不生成工单，避免无效工单刷屏
         work_orders = []
         for plan in maintenance_plans:
             if plan.get("maintenance_action") != "继续运行":
                 work_order = self.generate_work_order(plan)
                 work_orders.append(work_order)
-        
+
         return work_orders

@@ -3,7 +3,7 @@
 import os
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
-from .models import Base
+from .models import Base, TABLE_DESCRIPTIONS, TableDoc
 from utils.config import settings
 from utils.logger import logger
 
@@ -34,7 +34,16 @@ async def init_db():
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    
+
+    async with async_session_maker() as session:
+        for name, desc in TABLE_DESCRIPTIONS.items():
+            row = await session.get(TableDoc, name)
+            if row is None:
+                session.add(TableDoc(table_name=name, description=desc))
+            else:
+                row.description = desc
+        await session.commit()
+
     logger.info("Database initialized successfully")
 
 
